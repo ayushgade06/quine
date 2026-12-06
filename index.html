@@ -1,0 +1,498 @@
+<!DOCTYPE html>
+<html lang="en">
+<!-- QUINE. TAP (or SPACE) TO FLIP GRAVITY. YOU ARE RUNNING ON THIS FILE.
+     every byte you see below is a column of ground. brackets are spikes,
+     operators are pits, words and whitespace are safe. comments, like this
+     one, are always safe. read them while you run. -->
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>QUINE - the game is made of itself</title>
+<style>
+/* the stylesheet is short. css columns are blue. you are welcome. */
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+body{touch-action:none;user-select:none;-webkit-user-select:none;overscroll-behavior:none;-webkit-tap-highlight-color:transparent}
+canvas{display:block;width:100vw;height:100vh;outline:none}
+noscript{color:#e5e5e5;font:16px monospace;position:fixed;top:40%;width:100%;text-align:center}
+</style>
+</head>
+<body>
+<canvas id="c" tabindex="0" role="img" aria-label="QUINE: a one-button runner. The ground is this page's own source code. Press Space, Enter, or tap to flip gravity and avoid red spikes and gaps."></canvas>
+<noscript>QUINE needs JavaScript. It is made of nothing else.</noscript>
+<script id="core">
+/* CORE. pure logic, no DOM. check.mjs runs this exact block in node. */
+var Core = (function () {
+  var C = { FLIP_MS: 170, KB: 1024, SAFE_START: 64, SAFE_AFTER_CP: 32, BASE_SPEED: 14, SPEED_PER_KB: 0.35, MAX_SPEED: 30 };
+  var S = 0, X = 1, P = 2; // lane states: solid, spike, pit
+
+  function at(b, i, s) { // case-insensitive match of ascii string s at offset i
+    for (var j = 0; j < s.length; j++) {
+      var c = b[i + j]; if (c === undefined) return false;
+      if (c >= 65 && c <= 90) c += 32;
+      if (c !== s.charCodeAt(j)) return false;
+    }
+    return true;
+  }
+
+  // sectors: 0 html, 1 css, 2 js, 3 comment. a tiny state machine, best effort.
+  function classify(b) {
+    var n = b.length, out = new Uint8Array(n), mode = 0, i = 0, q = 0, end = '<' + '/script';
+    while (i < n) {
+      var c = b[i];
+      if (mode === 0) {
+        if (at(b, i, '<!' + '--')) { var e = i + 4; while (e < n && !at(b, e, '-->')) e++; e = Math.min(n, e + 3); out.fill(3, i, e); i = e; continue; }
+        if (at(b, i, '<style') || at(b, i, '<script')) {
+          var sub = b[i + 2] === 116 || b[i + 2] === 84 ? 1 : 2;
+          while (i < n && b[i] !== 62) out[i++] = 0;
+          if (i < n) out[i++] = 0;
+          mode = sub; q = 0; continue;
+        }
+        out[i++] = 0; continue;
+      }
+      // inside css (1) or js (2)
+      if (q) { out[i] = mode; if (c === 92) { if (i + 1 < n) out[i + 1] = mode; i += 2; continue; } if (c === q || c === 10) q = 0; i++; continue; }
+      if (mode === 1 && at(b, i, '</style')) { mode = 0; continue; }
+      if (mode === 2 && at(b, i, end)) { mode = 0; continue; }
+      if (c === 47 && b[i + 1] === 42) { var f = i + 2; while (f < n && !(b[f] === 42 && b[f + 1] === 47)) f++; f = Math.min(n, f + 2); out.fill(3, i, f); i = f; continue; }
+      if (mode === 2 && c === 47 && b[i + 1] === 47) { var g = i; while (g < n && b[g] !== 10) g++; out.fill(3, i, g); i = g; continue; }
+      if (c === 34 || c === 39 || c === 96) q = c;
+      out[i++] = mode;
+    }
+    return out;
+  }
+
+  function isWord(c) { return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c === 36; }
+  function isLetter(c) { return (c >= 65 && c <= 90) || (c >= 97 && c <= 122); }
+  var OPS = '=+-*/%&|^!?~';
+
+  // every byte becomes one column. this table is the whole level design.
+  function buildLevel(b, sec) {
+    var n = b.length, top = new Uint8Array(n), bot = new Uint8Array(n), str = 0, sc = 0;
+    for (var i = 0; i < n; i++) {
+      var c = b[i], t = S, d = S;
+      if (sec[i] === 3 || c === 32 || c === 9 || c === 10 || c === 13) { if (c === 10) str = 0; }
+      else if (str) { if (c === str) str = 0; else if (isLetter(c) && (sc++ % 4 === 0)) t = X; }
+      else if (c === 34 || c === 39 || c === 96) { if (sec[i] === 1 || sec[i] === 2) { str = c; sc = 0; } }
+      else if (isWord(c) || c === 59 || c === 44 || c === 46 || c === 58) { }
+      else if (c === 123 || c === 91 || c === 40 || c === 60) d = X;   // { [ ( <
+      else if (c === 125 || c === 93 || c === 41 || c === 62) t = X;   // } ] ) >
+      else if (OPS.indexOf(String.fromCharCode(c)) >= 0) { if (c % 2 === 0) d = P; else t = P; }
+      else { var m = c % 7; if (m === 0) d = X; else if (m === 1) t = X; else if (m === 2) d = P; else if (m === 3) t = P; }
+      top[i] = t; bot[i] = d;
+    }
+    for (i = 0; i < n; i++) if (i < C.SAFE_START || i % C.KB < C.SAFE_AFTER_CP) top[i] = bot[i] = S;
+    return { top: top, bot: bot, rep: new Uint8Array(n) };
+  }
+
+  function speedAt(col) { return Math.min(C.MAX_SPEED, C.BASE_SPEED + C.SPEED_PER_KB * Math.floor(col / C.KB)); }
+  function flipCols(col) { return Math.ceil(C.FLIP_MS / 1000 * speedAt(col)); }
+
+  // the DP. lanes: 0 top, 1 bot. a flip from column c lands on the other lane at c+k,
+  // and the lanes in between are ignored (you are in the air). start: bottom lane, col 0.
+  // fix=true: whenever a column has no reachable lane, turn the hazard on a lane that was
+  // reachable one column earlier into solid ground. one cell per dead column, O(n*1).
+  function run(L, fix) {
+    var n = L.top.length, lanes = [L.top, L.bot], R = [new Uint8Array(n), new Uint8Array(n)];
+    var par = [new Int32Array(n).fill(-2), new Int32Array(n).fill(-2)], repairs = 0, end = null;
+    if (!n) return { ok: true, repairs: 0, flips: [] };
+    R[1][0] = 1; par[1][0] = -1;
+    for (var c = 0; c < n && !end; c++) {
+      if (!R[0][c] && !R[1][c]) {
+        if (!fix) return { ok: false };
+        var l = R[1][c - 1] ? 1 : 0;
+        if (lanes[l][c] !== S) { L.rep[c] |= 1 << l; lanes[l][c] = S; }
+        R[l][c] = 1; par[l][c] = -1; repairs++;
+      }
+      for (l = 0; l < 2 && !end; l++) {
+        if (!R[l][c]) continue;
+        if (c + 1 >= n) { end = { l: l, c: c, via: -1 }; break; }
+        if (lanes[l][c + 1] === S && !R[l][c + 1]) { R[l][c + 1] = 1; par[l][c + 1] = -1; }
+        var d = c + flipCols(c), o = 1 - l;
+        if (d >= n) { if (!R[l][c + 1]) end = { l: l, c: c, via: c }; continue; }
+        if (lanes[o][d] === S && !R[o][d]) { R[o][d] = 1; par[o][d] = c; }
+      }
+    }
+    // walk back along parents to get the flip schedule (used by the bot test)
+    var flips = [], lane = end.l, col = end.c;
+    if (end.via >= 0) flips.push(end.via);
+    while (col > 0) { var p = par[lane][col]; if (p === -1) col--; else { flips.push(p); lane = 1 - lane; col = p; } }
+    return { ok: true, repairs: repairs, flips: flips.reverse() };
+  }
+  function repair(L) {
+    var M = { top: L.top.slice(), bot: L.bot.slice(), rep: L.rep.slice() };
+    return { level: M, repairs: run(M, true).repairs };
+  }
+  function solvable(L) { return run({ top: L.top, bot: L.bot, rep: L.rep || new Uint8Array(L.top.length) }, false).ok; }
+  function solution(L) { return run({ top: L.top, bot: L.bot, rep: new Uint8Array(L.top.length) }, false).flips || null; }
+
+  function spawn(col) { return { x: col, lane: 1, tr: -1, x0: 0, k: 0, buf: false, dead: false, done: false, cp: col, ev: 0 }; }
+
+  // you are standing on the collision code. it is forgiving. so am I.
+  // one column under your center decides. events: 1 flip, 2 land, 4 checkpoint, 8 dead, 16 done.
+  function step(s0, pressed, L, dt) {
+    var s = Object.assign({}, s0); s.ev = 0;
+    if (s.dead || s.done) return s;
+    var n = L.top.length, v = speedAt(Math.floor(s.x));
+    if (pressed) {
+      if (s.tr < 0) flip(s);
+      else if (((s.tr + s.k) - s.x) / v <= 0.08) s.buf = true;
+    }
+    var nx = s.x + v * dt;
+    for (var c = Math.floor(s.x) + 1; c <= Math.floor(nx); c++) {
+      if (c >= n) { s.x = n; s.done = true; s.ev |= 16; return s; }
+      if (s.tr >= 0 && c < s.tr + s.k) continue;          // airborne
+      if (s.tr >= 0) { s.tr = -1; s.ev |= 2; }             // landed
+      if ((s.lane ? L.bot : L.top)[c] !== S) { s.x = c; s.dead = true; s.ev |= 8; return s; }
+      if (c % C.KB === 0 && c > s.cp) { s.cp = c; s.ev |= 4; }
+      if (s.buf && s.tr < 0) { s.buf = false; s.x = c; flip(s); }
+    }
+    s.x = nx;
+    return s;
+  }
+  function flip(s) { var c = Math.floor(s.x); s.tr = c; s.x0 = s.x; s.k = flipCols(c); s.lane = 1 - s.lane; s.ev |= 1; }
+
+  function lines(b) { var a = [0]; for (var i = 0; i < b.length; i++) if (b[i] === 10) a.push(i + 1); return a; }
+  function lineAt(starts, col) { // binary search: which line holds this column
+    var lo = 0, hi = starts.length - 1;
+    while (lo < hi) { var m = (lo + hi + 1) >> 1; if (starts[m] <= col) lo = m; else hi = m - 1; }
+    return { line: lo + 1, start: starts[lo], end: lo + 1 < starts.length ? starts[lo + 1] - 1 : -1 };
+  }
+
+  // saved progress. anything odd -> start over, quietly.
+  function validSave(o) {
+    if (!o || typeof o !== 'object' || o.v !== 1) return null;
+    var num = function (x) { return typeof x === 'number' && isFinite(x) && x >= 0; };
+    if (!num(o.kb) || !num(o.deaths) || typeof o.done !== 'boolean' || typeof o.muted !== 'boolean') return null;
+    if (o.best !== null && !num(o.best)) return null;
+    return { v: 1, kb: Math.floor(o.kb), deaths: Math.floor(o.deaths), best: o.best, done: o.done, muted: o.muted, t: num(o.t) ? o.t : 0 };
+  }
+  function runTime(n) { var t = 0; for (var c = 0; c < n; c += C.KB) t += Math.min(C.KB, n - c) / speedAt(c); return t; }
+
+  return { CONST: C, classify: classify, buildLevel: buildLevel, speedAt: speedAt, flipCols: flipCols, repair: repair,
+    solvable: solvable, solution: solution, spawn: spawn, step: step, lines: lines, lineAt: lineAt, validSave: validSave, runTime: runTime };
+})();
+</script>
+<script>
+/* PLATFORM. input, drawing, sound, saving. read the page before anything touches it. */
+var SELF = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
+(function () {
+  'use strict';
+  var cv = document.getElementById('c'), g = cv.getContext('2d');
+  var DEBUG = /[?&]debug/.test(location.search), KB0 = +(location.search.match(/kb=(\d+)/) || [])[1] || 0;
+  var RM = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var COL = ['#ff6b5b', '#5ac8fa', '#ffd60a', '#34d399'], HAZ = '#ff2d55', TXT = 'rgba(229,229,229,0.7)';
+  var NAMES = ['HTML', 'CSS', 'JS', 'COMMENT'];
+  var KEY = 'quine.v1';
+  // median mobile home page weight. set to the verified Web Almanac figure (Page Weight
+  // chapter, almanac.httparchive.org) before shipping. 0 = comparison hidden.
+  var PAGE_BYTES = 0;
+
+  function toBytes(s) { var b = new Uint8Array(s.length); for (var i = 0; i < s.length; i++) b[i] = s.charCodeAt(i) & 255; return b; }
+  var src = toBytes(SELF);
+  if (src.length < 1000) { var t = ''; for (var i = 0; i < document.scripts.length; i++) t += document.scripts[i].text; src = toBytes(t); }
+
+  // the world: a byte stream, its sectors, its level, its lines
+  var W;
+  function makeWorld(bytes, name) {
+    var sec = Core.classify(bytes), r = Core.repair(Core.buildLevel(bytes, sec));
+    var counts = [0, 0, 0, 0]; for (var i = 0; i < sec.length; i++) counts[sec[i]]++;
+    return { b: bytes, sec: sec, L: r.level, repairs: r.repairs, lines: Core.lines(bytes), n: bytes.length, name: name, counts: counts };
+  }
+  W = makeWorld(src, null);
+  if (DEBUG) console.log('QUINE', W.n, 'bytes, sectors', W.counts, 'repairs', W.repairs);
+
+  // --- saving (private mode just means no saving) ---
+  var canSave = true, save = { v: 1, kb: 0, deaths: 0, best: null, done: false, muted: false, t: 0 };
+  try { save = Core.validSave(JSON.parse(localStorage.getItem(KEY))) || save; } catch (e) { canSave = false; }
+  try { localStorage.setItem(KEY + '.probe', '1'); localStorage.removeItem(KEY + '.probe'); } catch (e) { canSave = false; }
+  function persist() { if (!canSave || W.name) return; try { localStorage.setItem(KEY, JSON.stringify(save)); } catch (e) { canSave = false; } }
+
+  // --- sound. nothing plays before your first press. ---
+  var ac = null, master = null;
+  function audio() {
+    if (ac) return;
+    try { ac = new (window.AudioContext || window.webkitAudioContext)(); master = ac.createGain(); master.gain.value = save.muted ? 0 : 0.5; master.connect(ac.destination); } catch (e) { ac = null; }
+  }
+  function tone(f, dur, type, vol, f2, when) {
+    if (!ac || save.muted) return;
+    try {
+      var t0 = ac.currentTime + (when || 0), o = ac.createOscillator(), a = ac.createGain();
+      o.type = type; o.frequency.setValueAtTime(f, t0); if (f2) o.frequency.exponentialRampToValueAtTime(f2, t0 + dur);
+      a.gain.setValueAtTime(vol, t0); a.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+      o.connect(a); a.connect(master); o.start(t0); o.stop(t0 + dur + 0.02);
+    } catch (e) { }
+  }
+  function noise(dur) {
+    if (!ac || save.muted) return;
+    try {
+      var buf = ac.createBuffer(1, ac.sampleRate * dur | 0, ac.sampleRate), d = buf.getChannelData(0);
+      for (var i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length);
+      var s = ac.createBufferSource(), a = ac.createGain(); a.gain.value = 0.25; s.buffer = buf; s.connect(a); a.connect(master); s.start();
+    } catch (e) { }
+  }
+  var PENTA = [0, 2, 4, 7, 9];
+  function sfxFlip(up) { tone(up ? 440 : 330, 0.07, 'square', 0.06, up ? 880 : 165); }
+  function sfxDie() { noise(0.25); tone(140, 0.25, 'sawtooth', 0.08, 40); }
+  function sfxCheck() { [0, 4, 7, 12].forEach(function (s, i) { tone(523 * Math.pow(2, s / 12), 0.16, 'triangle', 0.08, 0, i * 0.07); }); }
+  // you hear the code too: every 8th byte plays a note
+  function sfxNote(col) {
+    var b = W.b[col], oct = [0, 1, 1, -1][W.sec[col]] || 0;
+    tone(220 * Math.pow(2, oct + PENTA[b % 5] / 12), 0.22, 'triangle', 0.025);
+  }
+  function setMuted(m) { save.muted = m; if (master) master.gain.value = m ? 0 : 0.5; persist(); }
+
+  // --- canvas ---
+  var VW = 0, VH = 0, cw = 8;
+  function resize() {
+    var dpr = Math.min(window.devicePixelRatio || 1, 3);
+    VW = innerWidth; VH = innerHeight; cv.width = VW * dpr | 0; cv.height = VH * dpr | 0;
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    cw = Math.max(8, Math.floor(VW / 48));
+  }
+  addEventListener('resize', resize); resize();
+
+  // --- game state ---
+  var mode = 'title', sim = null, deaths = 0, runT = 0, deadT = 0, banner = '', bannerT = 0, lastCol = 0;
+  var shake = 0, trail = [], parts = [], bloatMsg = '', bloatT = 0, endInfo = null, clock = 0;
+
+  function start(fromKb) {
+    var col = Math.min(fromKb * Core.CONST.KB, Math.max(0, W.n - 1));
+    sim = Core.spawn(col); lastCol = col; trail = []; mode = 'play';
+    if (!W.name) { deaths = fromKb ? save.deaths : 0; runT = fromKb ? save.t : 0; }
+    else { deaths = 0; runT = 0; }
+    banner = fromKb ? 'CONTINUING FROM KB ' + fromKb : 'TAP TO FLIP'; bannerT = 1.6;
+  }
+  function finish() {
+    mode = 'end';
+    endInfo = { n: W.n, deaths: deaths, t: runT, name: W.name };
+    if (!W.name) { save.done = true; save.kb = 0; save.best = save.best === null ? deaths : Math.min(save.best, deaths); save.deaths = 0; save.t = 0; persist(); }
+    sfxCheck();
+  }
+  function backToSelf() { if (W.name) W = makeWorld(src, null); }
+
+  // --- the one input. press = flip. on menus, a long hold is the second meaning. ---
+  var down = false, downAt = 0, held = false, queued = false;
+  function press() {
+    audio(); if (ac && ac.state === 'suspended') ac.resume();
+    if (mode === 'play') { queued = true; return; }
+    down = true; downAt = performance.now(); held = false;
+  }
+  function release() {
+    if (!down) return; down = false;
+    if (held) return;
+    if (mode === 'title') start(W.name ? 0 : (KB0 || save.kb));
+    else if (mode === 'end') { backToSelf(); mode = 'title'; }
+  }
+  function holdFired() {
+    held = true;
+    if (DEBUG) console.log('hold on', mode);
+    if (mode === 'title') { save.kb = 0; save.deaths = 0; save.t = 0; persist(); start(0); }
+    else if (mode === 'end') setMuted(!save.muted);
+  }
+  cv.addEventListener('pointerdown', function (e) { e.preventDefault(); cv.focus(); press(); });
+  addEventListener('pointerup', release); addEventListener('pointercancel', release);
+  addEventListener('keydown', function (e) {
+    if (e.code !== 'Space' && e.key !== 'Enter' && e.key !== ' ') return;
+    e.preventDefault(); if (!e.repeat) press();
+  });
+  addEventListener('keyup', function (e) { if (e.code === 'Space' || e.key === 'Enter' || e.key === ' ') release(); });
+  addEventListener('contextmenu', function (e) { e.preventDefault(); });
+  document.addEventListener('dblclick', function (e) { e.preventDefault(); });
+  document.addEventListener('visibilitychange', function () { if (document.hidden) { if (mode === 'play' && !W.name) persistRun(); } last = 0; });
+  function persistRun() { save.kb = Math.floor(sim.cp / Core.CONST.KB); save.deaths = deaths; save.t = runT; save.done = false; persist(); }
+
+  // --- bloat mode: drop any file, run through it. bytes are drawn, never parsed. ---
+  addEventListener('dragover', function (e) { e.preventDefault(); });
+  addEventListener('drop', function (e) {
+    e.preventDefault();
+    var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (!f) return;
+    if (f.size > 5 * 1048576) { bloatMsg = 'too bloated even for me (5 MB max)'; bloatT = 3; return; }
+    if (!f.size) { bloatMsg = 'that file is empty. nothing to run.'; bloatT = 3; return; }
+    var rd = new FileReader();
+    rd.onload = function () { if (mode === 'play' && !W.name) persistRun(); W = makeWorld(new Uint8Array(rd.result), f.name); mode = 'title'; };
+    rd.onerror = function () { bloatMsg = 'could not read that file'; bloatT = 3; };
+    rd.readAsArrayBuffer(f);
+  });
+
+  // --- helpers for drawing ---
+  function ch(b) { return b >= 33 && b < 127 ? String.fromCharCode(b) : b === 32 || b === 9 ? ' ' : '.'; }
+  function font(px, bold) { g.font = (bold ? 'bold ' : '') + px + 'px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace'; }
+  function fmtT(s) { s = Math.round(s); var h = s / 3600 | 0, m = (s % 3600) / 60 | 0, x = s % 60; return (h ? h + 'h ' : '') + m + 'm ' + (x < 10 ? '0' : '') + x + 's'; }
+  function fmtN(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+  function fmtB(n) { return n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(1) + ' MB'; }
+  function ease(p) { p = Math.max(0, Math.min(1, p)); return 1 - Math.pow(1 - p, 3); }
+  function center(txt, y, color) { g.fillStyle = color; g.textAlign = 'center'; g.fillText(txt, VW / 2, y); g.textAlign = 'left'; }
+
+  // the terrain: each visible column draws its own byte on both lanes
+  function drawTerrain(x) {
+    var px = VW * 0.25, ty = VH * 0.3, by = VH * 0.7, first = Math.floor(x - px / cw) - 1, last = Math.ceil(x + (VW - px) / cw) + 1;
+    font(Math.round(cw * 0.9), true); g.textAlign = 'center'; g.textBaseline = 'middle';
+    for (var i = Math.max(0, first); i <= Math.min(W.n - 1, last); i++) {
+      var sx = px + (i - x) * cw, c = ch(W.b[i]), col = COL[W.sec[i]];
+      for (var l = 0; l < 2; l++) {
+        var st = l ? W.L.bot[i] : W.L.top[i], gy = l ? by + cw * 0.6 : ty - cw * 0.6, edge = l ? by : ty;
+        if (st === 2) { g.fillStyle = 'rgba(255,45,85,0.18)'; g.fillRect(sx + 1, edge + (l ? 0 : -2), cw - 2, 2); continue; }
+        if (st === 1) {
+          g.fillStyle = HAZ; g.beginPath();                         // spike shape, not only colour
+          g.moveTo(sx + cw * 0.12, edge); g.lineTo(sx + cw / 2, edge + (l ? -cw * 0.8 : cw * 0.8)); g.lineTo(sx + cw * 0.88, edge); g.fill();
+          g.fillText(c, sx + cw / 2, gy); continue;
+        }
+        g.globalAlpha = (W.L.rep[i] >> l) & 1 ? 0.3 : (c === ' ' ? 1 : 0.95);
+        g.fillStyle = col;
+        if (c === ' ') g.fillRect(sx + cw * 0.3, gy - 1, cw * 0.4, 2); else g.fillText(c, sx + cw / 2, gy);
+        g.globalAlpha = 0.25; g.fillRect(sx, edge + (l ? 0 : -1), cw, 1); g.globalAlpha = 1;
+      }
+    }
+    if (W.n - 1 <= last) { var ex = px + (W.n - x) * cw; g.fillStyle = '#e5e5e5'; g.fillRect(ex, ty, 2, by - ty); }
+    g.textAlign = 'left'; g.textBaseline = 'alphabetic';
+  }
+
+  function playerY(s) {
+    var ty = VH * 0.3, by = VH * 0.7, ps = cw * 0.7, yTop = ty + 2, yBot = by - ps - 2;
+    if (s.tr < 0) return s.lane ? yBot : yTop;
+    var p = ease((s.x - s.x0) / (s.tr + s.k - s.x0));
+    return s.lane ? yTop + (yBot - yTop) * p : yBot + (yTop - yBot) * p;
+  }
+
+  // the line of source under your feet, with your byte boxed
+  function drawTicker(col) {
+    var li = Core.lineAt(W.lines, col), fs = Math.max(11, Math.min(16, VW / 60)); font(fs);
+    var w = g.measureText('M').width, span = Math.floor(VW / w / 2) - 2, y = VH * 0.5 + fs / 3, cx = VW / 2;
+    g.fillStyle = 'rgba(255,255,255,0.06)'; g.fillRect(cx - w / 2 - 2, y - fs, w + 4, fs * 1.35);
+    for (var i = col - span; i <= col + span; i++) {
+      if (i < li.start || (li.end >= 0 && i >= li.end) || i >= W.n) continue;
+      g.fillStyle = i === col ? '#fff' : 'rgba(229,229,229,' + (0.45 - Math.abs(i - col) / span * 0.35) + ')';
+      g.fillText(ch(W.b[i]), cx + (i - col) * w - w / 2, y);
+    }
+    font(10); g.fillStyle = 'rgba(229,229,229,0.35)'; g.fillText('line ' + li.line + ' | ' + NAMES[W.sec[col]].toLowerCase(), cx - w / 2, y + fs);
+  }
+
+  function drawHud() {
+    var kb = Math.floor(sim.x / 1024), tot = Math.ceil(W.n / 1024);
+    font(Math.max(12, Math.min(15, VW / 55))); g.fillStyle = TXT;
+    var left = W.name ? 'FILE: ' + W.name.slice(0, 24) + ' | ' + fmtB(W.n) + ' | est. ' + fmtT(Core.runTime(W.n)) + ' to run'
+      : 'KB ' + kb + '/' + tot + ' | byte ' + fmtN(Math.min(W.n, Math.floor(sim.x))) + ' | deaths ' + deaths;
+    g.fillText(left, 14, 24);
+    if (W.name) g.fillText('KB ' + kb + '/' + tot + ' | deaths ' + deaths, 14, 44);
+    g.textAlign = 'right'; g.fillText(save.muted ? 'sound off' : '', VW - 14, 24); g.textAlign = 'left';
+    var p = sim.x / W.n; g.fillStyle = 'rgba(255,255,255,0.08)'; g.fillRect(0, VH - 3, VW, 3);
+    g.fillStyle = COL[W.sec[Math.min(W.n - 1, Math.floor(sim.x))]]; g.fillRect(0, VH - 3, VW * p, 3);
+  }
+
+  // --- the frame ---
+  var last = 0, acc = 0, fps = 60;
+  function frame(now) {
+    requestAnimationFrame(frame);
+    if (document.hidden) return;
+    var dt = last ? Math.min(0.25, (now - last) / 1000) : 0; last = now; clock += dt;
+    if (dt) fps += (1 / dt - fps) * 0.05;
+    if (down && !held && mode !== 'play' && now - downAt >= 600) holdFired();
+
+    if (mode === 'play') {
+      acc += dt;
+      while (acc >= 1 / 60) {
+        acc -= 1 / 60;
+        if (sim.dead) {
+          deadT -= 1 / 60;
+          if (deadT <= 0) { var cp = sim.cp; sim = Core.spawn(cp); trail = []; queued = false; }
+          continue;
+        }
+        var prevLane = sim.lane;
+        sim = Core.step(sim, queued, W.L, 1 / 60); queued = false; runT += 1 / 60;
+        if (sim.ev & 1) sfxFlip(prevLane === 1);
+        if (sim.ev & 2) shake = RM ? 0 : Math.max(shake, 2);
+        if (sim.ev & 8) {
+          deaths++; deadT = 0.25; sfxDie(); shake = RM ? 0 : 8;
+          var py = playerY(sim);
+          for (var k = 0; k < 18; k++) parts.push({ x: VW * 0.25, y: py, vx: (Math.random() - 0.5) * 300, vy: (Math.random() - 0.5) * 300, t: 0.6 });
+        }
+        if (sim.ev & 4) {
+          var kb = sim.cp / 1024, s0 = W.sec[sim.cp - 1], s1 = W.sec[sim.cp];
+          banner = 'KB ' + kb + ' SURVIVED' + (s0 !== s1 ? ' - NOW IN ' + NAMES[s1] : ''); bannerT = 1.2; sfxCheck();
+          if (!W.name) persistRun();
+        }
+        var fc = Math.floor(sim.x);
+        while (lastCol < fc) { lastCol++; if (lastCol % 8 === 0 && lastCol < W.n) sfxNote(lastCol); }
+        if (sim.ev & 16) { finish(); break; }
+      }
+    } else acc = 0;
+
+    // draw
+    g.fillStyle = '#000'; g.fillRect(0, 0, VW, VH);
+    g.save();
+    if (shake > 0.1) { g.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake); shake *= 0.85; }
+    if (mode === 'play') drawPlay(dt); else if (mode === 'title') drawTitle(); else drawEnd();
+    g.restore();
+    if (bloatT > 0) { bloatT -= dt; font(15); center(bloatMsg, VH - 30, HAZ); }
+    if (DEBUG) { font(11); g.fillStyle = '#0f0'; g.fillText(fps.toFixed(0) + ' fps | ' + W.n + ' B | html ' + W.counts[0] + ' css ' + W.counts[1] + ' js ' + W.counts[2] + ' comment ' + W.counts[3] + ' | repairs ' + W.repairs, 14, VH - 12); }
+  }
+
+  function drawPlay(dt) {
+    var x = sim.x;
+    drawTerrain(x); drawTicker(Math.min(W.n - 1, Math.floor(x)));
+    var ps = cw * 0.7, px = VW * 0.25 - ps / 2, py = playerY(sim);
+    if (!sim.dead) {
+      if (!RM) { trail.push(py); if (trail.length > 6) trail.shift(); }
+      for (var i = 0; i < trail.length - 1; i++) { g.fillStyle = 'rgba(255,255,255,' + (i + 1) * 0.05 + ')'; g.fillRect(px - (trail.length - 1 - i) * cw * 0.35, trail[i], ps, ps); }
+      g.fillStyle = '#fff'; g.fillRect(px, py, ps, ps);
+      if (DEBUG) { g.strokeStyle = '#0f0'; g.strokeRect(VW * 0.25 - ((x % 1)) * cw, VH * 0.3, cw, VH * 0.4); }
+    } else { g.fillStyle = 'rgba(255,45,85,' + Math.max(0, deadT) + ')'; g.fillRect(0, 0, VW, VH); }
+    for (i = parts.length - 1; i >= 0; i--) {
+      var p = parts[i]; p.t -= dt; p.x += p.vx * dt; p.y += p.vy * dt; if (p.t <= 0) { parts.splice(i, 1); continue; }
+      g.fillStyle = 'rgba(255,255,255,' + p.t + ')'; g.fillRect(p.x, p.y, 3, 3);
+    }
+    drawHud();
+    if (bannerT > 0) { bannerT -= dt; font(Math.max(16, Math.min(26, VW / 30)), true); g.globalAlpha = Math.min(1, bannerT * 3); center(banner, VH * 0.86, '#fff'); g.globalAlpha = 1; }
+  }
+
+  // title: the first bytes of this file scroll behind the name
+  function drawTitle() {
+    font(13); g.fillStyle = 'rgba(229,229,229,0.07)';
+    var off = Math.floor(clock * 2), rows = Math.ceil(VH / 16) + 1;
+    for (var r = 0; r < rows; r++) {
+      var ln = W.lines[(r + off) % W.lines.length], end = W.lines[(r + off) % W.lines.length + 1] || W.n, s = '';
+      for (var i = ln; i < Math.min(end, ln + 160); i++) s += ch(W.b[i]);
+      g.fillText(s, 14, r * 16 - (clock * 32 % 16));
+    }
+    var big = Math.max(44, Math.min(120, VW / 7));
+    font(big, true); center(W.name ? 'BLOAT MODE' : 'QUINE', VH * 0.4, '#fff');
+    font(Math.max(13, big / 6)); center(W.name ? W.name.slice(0, 40) + ' | ' + fmtB(W.n) + ' | est. ' + fmtT(Core.runTime(W.n)) + ' to run' : 'the game is made of itself', VH * 0.4 + big * 0.5, TXT);
+    var a = 0.45 + 0.55 * Math.abs(Math.sin(clock * 2.5));
+    font(Math.max(15, big / 5), true); g.globalAlpha = RM ? 1 : a;
+    var cont = !W.name && (KB0 || save.kb);
+    center(cont ? 'TAP TO CONTINUE FROM KB ' + (KB0 || save.kb) : 'TAP TO RUN', VH * 0.66, '#fff'); g.globalAlpha = 1;
+    font(13);
+    if (cont) center('hold to restart from byte 0', VH * 0.66 + 26, TXT);
+    if (down && !held) { var p = Math.min(1, (performance.now() - downAt) / 600); g.fillStyle = '#fff'; g.fillRect(VW / 2 - 60, VH * 0.66 + 40, 120 * p, 2); }
+    font(12);
+    center(W.name ? 'tap to run it | not saved | finish to return to QUINE' : fmtN(W.n) + ' bytes | 1 input | 0 requests | drop any file to run it', VH - 56, 'rgba(229,229,229,0.45)');
+    if (!canSave) center("progress won't be saved here", VH - 38, 'rgba(229,229,229,0.45)');
+    if (save.best !== null && !W.name) center('best full run: ' + save.best + ' deaths', VH - 20, 'rgba(229,229,229,0.45)');
+  }
+
+  // the end. credits are the last lines of this file, scrolling.
+  function drawEnd() {
+    var e = endInfo, startL = Math.max(0, W.lines.length - 40); font(13); g.fillStyle = 'rgba(52,211,153,0.12)';
+    for (var r = startL; r < W.lines.length; r++) {
+      var y = VH + (r - startL) * 16 - (clock * 30) % (VH + 700), s = '';
+      for (var i = W.lines[r]; i < (W.lines[r + 1] || W.n) && i < W.lines[r] + 160; i++) s += ch(W.b[i]);
+      g.fillText(s, 14, y);
+    }
+    var big = Math.max(20, Math.min(40, VW / 22));
+    font(big, true); center('You ran ' + fmtN(e.n) + ' bytes.', VH * 0.3, '#fff');
+    font(Math.max(14, big * 0.55)); center(e.name ? 'That was all of ' + e.name.slice(0, 40) + '.' : 'That is this entire game.', VH * 0.3 + big * 1.2, COL[3]);
+    font(15); center('deaths ' + e.deaths + ' | time ' + fmtT(e.t), VH * 0.5, TXT);
+    if (PAGE_BYTES && !e.name) center('a median mobile web page is ' + Math.round(PAGE_BYTES / e.n) + 'x longer: about ' + fmtT(PAGE_BYTES / e.n * e.t) + ' of running.', VH * 0.5 + 26, TXT);
+    font(13); center('tap: back to title | hold: sound ' + (save.muted ? 'on' : 'off'), VH * 0.72, 'rgba(229,229,229,0.55)');
+    if (down && !held) { var p = Math.min(1, (performance.now() - downAt) / 600); g.fillStyle = '#fff'; g.fillRect(VW / 2 - 60, VH * 0.72 + 14, 120 * p, 2); }
+    center(save.muted ? 'sound off' : 'sound on', VH * 0.72 + 34, 'rgba(229,229,229,0.35)');
+  }
+
+  if (DEBUG && KB0) mode = 'title';
+  requestAnimationFrame(frame);
+  /* almost out of bytes. thanks for running all of them. */
+})();
+</script>
+</body>
+</html>
