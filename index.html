@@ -8,17 +8,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>QUINE - the game is made of itself</title>
-<style>
-/* the stylesheet is short. css columns are blue. you are welcome. */
-html,body{margin:0;height:100%;background:#000;overflow:hidden}
-body{touch-action:none;user-select:none;-webkit-user-select:none;overscroll-behavior:none;-webkit-tap-highlight-color:transparent}
-canvas{display:block;width:100vw;height:100vh;outline:none}
-noscript{color:#e5e5e5;font:16px monospace;position:fixed;top:40%;width:100%;text-align:center}
-</style>
 </head>
 <body>
-<canvas id="c" tabindex="0" role="img" aria-label="QUINE: a one-button runner. The ground is this page's own source code. Press Space, Enter, or tap to flip gravity and avoid red spikes and gaps."></canvas>
-<noscript>QUINE needs JavaScript. It is made of nothing else.</noscript>
 <script id="core">
 /* CORE. pure logic, no DOM. check.mjs runs this exact block in node. */
 var Core = (function () {
@@ -172,6 +163,15 @@ var Core = (function () {
     solvable: solvable, solution: solution, spawn: spawn, step: step, lines: lines, lineAt: lineAt, validSave: validSave, runTime: runTime };
 })();
 </script>
+<style>
+/* the stylesheet is short. css columns are blue. you are welcome. */
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+body{touch-action:none;user-select:none;-webkit-user-select:none;overscroll-behavior:none;-webkit-tap-highlight-color:transparent}
+canvas{display:block;width:100vw;height:100vh;outline:none}
+noscript{color:#e5e5e5;font:16px monospace;position:fixed;top:40%;width:100%;text-align:center}
+</style>
+<canvas id="c" tabindex="0" role="img" aria-label="QUINE: a one-button runner. The ground is this page's own source code. Press Space, Enter, or tap to flip gravity and avoid red spikes and gaps."></canvas>
+<noscript>QUINE needs JavaScript. It is made of nothing else.</noscript>
 <script>
 /* PLATFORM. input, drawing, sound, saving. read the page before anything touches it. */
 var SELF = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
@@ -458,6 +458,11 @@ var SELF = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
     var big = Math.max(44, Math.min(120, VW / 7));
     font(big, true); center(W.name ? 'BLOAT MODE' : 'QUINE', VH * 0.4, '#fff');
     font(Math.max(13, big / 6)); center(W.name ? W.name.slice(0, 40) + ' | ' + fmtB(W.n) + ' | est. ' + fmtT(Core.runTime(W.n)) + ' to run' : 'the game is made of itself', VH * 0.4 + big * 0.5, TXT);
+    // say what "itself" means: the level is this very file, every byte of it.
+    if (!W.name) {
+      font(Math.max(12, big / 8)); center('the ground is this page\'s own source code: all ' + fmtN(W.n) + ' bytes of it', VH * 0.4 + big * 0.5 + 30, '#fff');
+      center('tap to flip gravity  |  brackets are spikes  |  comments are safe', VH * 0.4 + big * 0.5 + 54, TXT);
+    }
     var a = 0.45 + 0.55 * Math.abs(Math.sin(clock * 2.5));
     font(Math.max(15, big / 5), true); g.globalAlpha = RM ? 1 : a;
     var cont = !W.name && (KB0 || save.kb);
@@ -465,8 +470,10 @@ var SELF = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
     font(13);
     if (cont) center('hold to restart from byte 0', VH * 0.66 + 26, TXT);
     if (down && !held) { var p = Math.min(1, (performance.now() - downAt) / 600); g.fillStyle = '#fff'; g.fillRect(VW / 2 - 60, VH * 0.66 + 40, 120 * p, 2); }
+    // bloat mode has no button (one input), so say it loud enough to be found.
+    if (!W.name) { font(Math.max(14, big / 7)); center('or drag any file onto this page to run through its bytes', VH * 0.66 + 66, COL[3]); }
     font(12);
-    center(W.name ? 'tap to run it | not saved | finish to return to QUINE' : fmtN(W.n) + ' bytes | 1 input | 0 requests | drop any file to run it', VH - 56, 'rgba(229,229,229,0.45)');
+    center(W.name ? 'tap to run it | not saved | finish to return to QUINE' : fmtN(W.n) + ' bytes | 1 input | 0 requests', VH - 56, 'rgba(229,229,229,0.45)');
     if (!canSave) center("progress won't be saved here", VH - 38, 'rgba(229,229,229,0.45)');
     if (save.best !== null && !W.name) center('best full run: ' + save.best + ' deaths', VH - 20, 'rgba(229,229,229,0.45)');
   }
